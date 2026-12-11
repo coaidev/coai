@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input.tsx";
 import Require, { LengthRangeRequired } from "@/components/Require.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { formReducer, isTextInRange } from "@/utils/form.ts";
+import { isDefaultRootPassword } from "@/utils/default-root-password.ts";
 import { doLogin, LoginForm } from "@/api/auth.ts";
 import { getErrorMessage, isEnter } from "@/utils/base.ts";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
@@ -109,10 +110,7 @@ function Login() {
         description: t("login-success-prompt"),
       });
 
-      if (
-        form.username.trim() === "root" &&
-        form.password.trim() === "coai123456"
-      ) {
+      if (isDefaultRootPassword(form.username, form.password)) {
         toast.warning(t("admin.default-password"), {
           description: t("admin.default-password-prompt"),
           duration: 15000,
