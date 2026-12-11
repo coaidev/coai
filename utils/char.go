@@ -1,7 +1,9 @@
 package utils
 
 import (
+	"encoding/base64"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -224,15 +226,20 @@ func ExtractUrls(data string) []string {
 }
 
 func ExtractImages(data string, includeBase64 bool) (content string, images []string) {
-	ext := ExtractExternalImages(data)
-	if includeBase64 {
-		images = append(ext, ExtractBase64Images(data)...)
-	} else {
-		images = ext
-	}
-
 	content = data
-	for _, image := range images {
+	external := ExtractExternalImages(data)
+	images = external
+
+	if includeBase64 {
+		content = base64URI.ReplaceAllStringFunc(content, func(uri string) string {
+			if url := base64ImageURL(uri); url != "" {
+				images = append(images, url)
+				return ""
+			}
+			return uri
+		})
+	}
+	for _, image := range external {
 		content = strings.ReplaceAll(content, image, "")
 	}
 
@@ -275,10 +282,37 @@ func ExtractBase64FromMarkdown(data string) (images []string) {
 	return images
 }
 
-func ExtractBase64Images(data string) []string {
-	// get base64 images from data (data:image/png;base64,xxxxxx) (\n \\n [space] \\t \\r \\v \\f break the base64 string)
-	re := regexp.MustCompile(`(data:image/\w+;base64,[\w+/=]+)`)
-	return re.FindAllString(data, -1)
+var base64URI = regexp.MustCompile(`data:[\w.+/-]*;base64,[\w+/=]+`)
+
+func base64ImageURL(uri string) string {
+	if strings.HasPrefix(uri, "data:image/") {
+		return uri
+	}
+
+	_, payload, _ := strings.Cut(uri, ",")
+	prefix := payload
+	if limit := base64.StdEncoding.EncodedLen(512); len(prefix) > limit {
+		prefix = prefix[:limit]
+	}
+
+	decoded, err := Base64Decode(prefix)
+	if err != nil {
+		return ""
+	}
+	mime := http.DetectContentType(decoded)
+	if !strings.HasPrefix(mime, "image/") {
+		return ""
+	}
+	return "data:" + mime + ";base64," + payload
+}
+
+func ExtractBase64Images(data string) (images []string) {
+	for _, uri := range base64URI.FindAllString(data, -1) {
+		if base64ImageURL(uri) != "" {
+			images = append(images, uri)
+		}
+	}
+	return images
 }
 
 func ExtractExternalImages(data string) []string {
