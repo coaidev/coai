@@ -105,6 +105,7 @@ func (c *ChatInstance) GetChatEndpoint() string {
 
 func (c *ChatInstance) CreateStreamChatRequest(props *adaptercommon.ChatProps, callback globals.Hook) error {
 	return utils.EventSource(
+		props.RequestContext(),
 		"POST",
 		c.GetChatEndpoint(),
 		c.GetHeader(),

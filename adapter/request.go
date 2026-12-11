@@ -25,7 +25,14 @@ func isQPSOverLimit(model string, err error) bool {
 }
 
 func NewChatRequest(conf globals.ChannelConfig, props *adaptercommon.ChatProps, hook globals.Hook) error {
+	ctx := props.RequestContext()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	err := createChatRequest(conf, props, hook)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
 
 	retries := conf.GetRetry()
 	props.Current++
@@ -35,7 +42,13 @@ func NewChatRequest(conf globals.ChannelConfig, props *adaptercommon.ChatProps, 
 			// sleep for 0.5s to avoid qps limit
 
 			globals.Info(fmt.Sprintf("qps limit for %s, sleep and retry (times: %d)", props.OriginalModel, props.Current))
-			time.Sleep(500 * time.Millisecond)
+			timer := time.NewTimer(500 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 			return NewChatRequest(conf, props, hook)
 		}
 

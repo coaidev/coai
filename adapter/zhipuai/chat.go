@@ -112,6 +112,7 @@ func hideRequestId(message string) string {
 func (c *ChatInstance) CreateStreamChatRequest(props *adaptercommon.ChatProps, callback globals.Hook) error {
 	ticks := 0
 	err := utils.EventScanner(&utils.EventScannerProps{
+		Context: props.Context,
 		Method:  "POST",
 		Uri:     c.GetChatEndpoint(),
 		Headers: c.GetHeader(),

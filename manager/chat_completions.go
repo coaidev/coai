@@ -8,6 +8,7 @@ import (
 	"chat/channel"
 	"chat/globals"
 	"chat/utils"
+	"context"
 	"database/sql"
 	"fmt"
 	"io"
@@ -213,58 +214,85 @@ func getStreamTranshipmentForm(id string, created int64, form RelayForm, data *g
 }
 
 func sendStreamTranshipmentResponse(c *gin.Context, form RelayForm, messages []globals.Message, id string, created int64, user *auth.User, plan bool) {
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
+
 	partial := make(chan RelayStreamResponse)
+	send := func(resp RelayStreamResponse) error {
+		select {
+		case partial <- resp:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	db := utils.GetDBFromContext(c)
 	cache := utils.GetCacheFromContext(c)
+	quotaContext := c.Copy()
+	clientIP := c.ClientIP()
 
 	group := auth.GetGroup(db, user)
 	charge := channel.ChargeInstance.GetCharge(form.Model)
 
 	go func() {
+		defer close(partial)
 		buffer := utils.NewBuffer(form.Model, messages, charge)
+		props := getChatProps(form, messages, buffer)
+		props.Context = ctx
 		hit, err := channel.NewChatRequestWithCache(
-			cache, buffer, group, getChatProps(form, messages, buffer),
+			cache, buffer, group, props,
 			func(data *globals.Chunk) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				buffer.WriteChunk(data)
 
 				if !data.IsEmpty() {
-					partial <- getStreamTranshipmentForm(id, created, form, data, buffer, false, nil)
+					return send(getStreamTranshipmentForm(id, created, form, data, buffer, false, nil))
 				}
 				return nil
 			},
 		)
 
+		if ctx.Err() != nil {
+			if plan {
+				auth.RevertSubscriptionUsage(db, cache, user, form.Model)
+			}
+			return
+		}
 		admin.AnalyseRequest(form.Model, buffer, err)
 		if err != nil {
 			auth.RevertSubscriptionUsage(db, cache, user, form.Model)
-			globals.Warn(fmt.Sprintf("error from chat request api: %s (instance: %s, client: %s)", err.Error(), form.Model, c.ClientIP()))
-			partial <- getStreamTranshipmentForm(id, created, form, &globals.Chunk{Content: err.Error()}, buffer, true, err)
-			close(partial)
+			globals.Warn(fmt.Sprintf("error from chat request api: %s (instance: %s, client: %s)", err.Error(), form.Model, clientIP))
+			_ = send(getStreamTranshipmentForm(id, created, form, &globals.Chunk{Content: err.Error()}, buffer, true, err))
 			return
 		}
 
-		partial <- getStreamTranshipmentForm(id, created, form, &globals.Chunk{Content: ""}, buffer, true, nil)
-
+		_ = send(getStreamTranshipmentForm(id, created, form, &globals.Chunk{Content: ""}, buffer, true, nil))
 		if !hit {
-			CollectQuota(c, user, buffer, plan, err)
+			CollectQuota(quotaContext, user, buffer, plan, err)
 		}
-
-		close(partial)
-		return
 	}()
 
 	c.Stream(func(w io.Writer) bool {
-		if resp, ok := <-partial; ok {
+		select {
+		case <-ctx.Done():
+			return false
+		case resp, ok := <-partial:
+			if ctx.Err() != nil {
+				return false
+			}
+			if !ok {
+				c.Render(-1, utils.NewEndEvent())
+				return false
+			}
 			if resp.Error != nil {
 				sendErrorResponse(c, resp.Error)
 				return false
 			}
 
 			c.Render(-1, utils.NewEvent(resp))
-			return true
+			return !c.IsAborted()
 		}
-
-		c.Render(-1, utils.NewEndEvent())
-		return false
 	})
 }
