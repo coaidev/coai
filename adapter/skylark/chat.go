@@ -4,7 +4,6 @@ import (
 	adaptercommon "chat/adapter/common"
 	"chat/globals"
 	"chat/utils"
-	"context"
 	"fmt"
 	"io"
 
@@ -115,7 +114,7 @@ func (c *ChatInstance) CreateStreamChatRequest(props *adaptercommon.ChatProps, c
 		globals.Debug(fmt.Sprintf("[skylark] request: %v", utils.Marshal(req)))
 	}
 
-	stream, err := c.Instance.CreateChatCompletionStream(context.Background(), req)
+	stream, err := c.Instance.CreateChatCompletionStream(props.RequestContext(), req)
 	if err != nil {
 		if globals.DebugMode {
 			globals.Debug(fmt.Sprintf("[skylark] stream error: %v", err))

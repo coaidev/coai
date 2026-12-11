@@ -126,6 +126,7 @@ func (c *ChatInstance) CreateStreamChatRequest(props *adaptercommon.ChatProps, c
 
 	ticks := 0
 	err := utils.EventScanner(&utils.EventScannerProps{
+		Context: props.Context,
 		Method:  "POST",
 		Uri:     c.GetChatEndpoint(props),
 		Headers: c.GetHeader(),

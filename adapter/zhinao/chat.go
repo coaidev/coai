@@ -74,6 +74,7 @@ func (c *ChatInstance) CreateStreamChatRequest(props *adaptercommon.ChatProps, c
 	chunk := ""
 
 	err := utils.EventSource(
+		props.RequestContext(),
 		"POST",
 		c.GetChatEndpoint(),
 		c.GetHeader(),

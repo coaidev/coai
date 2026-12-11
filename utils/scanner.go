@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"chat/globals"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 )
 
 type EventScannerProps struct {
+	Context  context.Context
 	Method   string
 	Uri      string
 	Headers  map[string]string
@@ -51,7 +53,11 @@ func EventScanner(props *EventScannerProps, config ...globals.ProxyConfig) *Even
 	}
 
 	client := newClient(config)
-	req, err := http.NewRequest(props.Method, props.Uri, ConvertBody(props.Body))
+	ctx := props.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, props.Method, props.Uri, ConvertBody(props.Body))
 	if err != nil {
 		if globals.DebugMode {
 			globals.Debug(fmt.Sprintf("[sse] failed to create request: %s", err))
@@ -117,10 +123,6 @@ func processFullSSE(body io.ReadCloser, callback func(string) error) *EventScann
 				}
 
 				if err := callback(eventStr); err != nil {
-					err := body.Close()
-					if err != nil {
-						globals.Debug(fmt.Sprintf("[sse] event source close error: %s", err.Error()))
-					}
 					return &EventScannerError{Error: err}
 				}
 
@@ -143,6 +145,10 @@ func processFullSSE(body io.ReadCloser, callback func(string) error) *EventScann
 				continue
 			}
 		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return &EventScannerError{Error: err}
 	}
 
 	if eventData != "" {
@@ -209,15 +215,12 @@ func processLegacySSE(body io.ReadCloser, callback func(string) error) *EventSca
 
 		// callback chunk
 		if err := callback(chunk); err != nil {
-			// break connection on callback error
-			err := body.Close()
-			if err != nil {
-				globals.Debug(fmt.Sprintf("[sse] event source close error: %s", err.Error()))
-			}
-
 			return &EventScannerError{Error: err}
 		}
 	}
 
+	if err := scanner.Err(); err != nil {
+		return &EventScannerError{Error: err}
+	}
 	return nil
 }

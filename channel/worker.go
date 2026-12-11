@@ -5,6 +5,7 @@ import (
 	adaptercommon "chat/adapter/common"
 	"chat/globals"
 	"chat/utils"
+	"context"
 	"fmt"
 	"time"
 
@@ -12,6 +13,10 @@ import (
 )
 
 func NewChatRequest(group string, props *adaptercommon.ChatProps, hook globals.Hook) error {
+	ctx := props.RequestContext()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	ticker := ConduitInstance.GetTicker(props.OriginalModel, group)
 	if ticker == nil || ticker.IsEmpty() {
 		return fmt.Errorf("cannot find channel for model %s", props.OriginalModel)
@@ -21,7 +26,11 @@ func NewChatRequest(group string, props *adaptercommon.ChatProps, hook globals.H
 	for !ticker.IsDone() {
 		if channel := ticker.Next(); channel != nil {
 			props.MaxRetries = utils.ToPtr(channel.GetRetry())
-			if err = adapter.NewChatRequest(channel, props, hook); adapter.IsSkipError(err) {
+			err = adapter.NewChatRequest(channel, props, hook)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			if adapter.IsSkipError(err) {
 				return err
 			}
 
@@ -38,7 +47,7 @@ func NewChatRequest(group string, props *adaptercommon.ChatProps, hook globals.H
 	return err
 }
 
-func PreflightCache(cache *redis.Client, model string, hash string, buffer *utils.Buffer, hook globals.Hook) (int64, bool, error) {
+func preflightCache(ctx context.Context, cache *redis.Client, model string, hash string, buffer *utils.Buffer, hook globals.Hook) (int64, bool, error) {
 	if !utils.Contains(model, globals.CacheAcceptedModels) {
 		return 0, false, nil
 	}
@@ -46,7 +55,7 @@ func PreflightCache(cache *redis.Client, model string, hash string, buffer *util
 	idx := utils.Intn64(globals.CacheAcceptedSize)
 	key := fmt.Sprintf("chat-cache:%d:%s", idx, hash)
 
-	raw, err := cache.Get(cache.Context(), key).Result()
+	raw, err := cache.Get(ctx, key).Result()
 	if err != nil {
 		return idx, false, nil
 	}
@@ -72,22 +81,26 @@ func PreflightCache(cache *redis.Client, model string, hash string, buffer *util
 	})
 }
 
-func StoreCache(cache *redis.Client, hash string, index int64, buffer *utils.Buffer) {
+func storeCache(ctx context.Context, cache *redis.Client, hash string, index int64, buffer *utils.Buffer) {
 	key := fmt.Sprintf("chat-cache:%d:%s", index, hash)
 	raw := utils.Marshal(buffer)
 	expire := time.Duration(globals.CacheAcceptedExpire) * time.Second
 
-	cache.Set(cache.Context(), key, raw, expire)
+	cache.Set(ctx, key, raw, expire)
 }
 
 func NewChatRequestWithCache(cache *redis.Client, buffer *utils.Buffer, group string, props *adaptercommon.ChatProps, hook globals.Hook) (bool, error) {
+	ctx := props.RequestContext()
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
 	hash := utils.Md5Encrypt(utils.Marshal(props))
 
 	if len(props.OriginalModel) == 0 {
 		props.OriginalModel = props.Model
 	}
 
-	idx, hit, err := PreflightCache(cache, props.OriginalModel, hash, buffer, hook)
+	idx, hit, err := preflightCache(ctx, cache, props.OriginalModel, hash, buffer, hook)
 	if hit {
 		return true, err
 	}
@@ -95,8 +108,11 @@ func NewChatRequestWithCache(cache *redis.Client, buffer *utils.Buffer, group st
 	if err = NewChatRequest(group, props, hook); err != nil {
 		return false, err
 	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
 
-	StoreCache(cache, hash, idx, buffer)
+	storeCache(ctx, cache, hash, idx, buffer)
 	return false, nil
 }
 

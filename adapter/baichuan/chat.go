@@ -67,6 +67,7 @@ func (c *ChatInstance) CreateChatRequest(props *adaptercommon.ChatProps) (string
 // CreateStreamChatRequest is the stream response body for baichuan
 func (c *ChatInstance) CreateStreamChatRequest(props *adaptercommon.ChatProps, callback globals.Hook) error {
 	err := utils.EventScanner(&utils.EventScannerProps{
+		Context: props.Context,
 		Method:  "POST",
 		Uri:     c.GetChatEndpoint(),
 		Headers: c.GetHeader(),

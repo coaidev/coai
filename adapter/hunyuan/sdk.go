@@ -196,7 +196,7 @@ func (t *Client) Chat(ctx context.Context, req ChatRequest) (<-chan ChatResponse
 		err = t.synchronize(httpResp, res)
 		return res, err
 	}
-	go t.stream(httpResp, res)
+	go t.stream(ctx, httpResp, res)
 	return res, nil
 }
 
@@ -218,11 +218,19 @@ func (t *Client) synchronize(httpResp *http.Response, res chan ChatResponse) (er
 	return
 }
 
-func (t *Client) stream(httpResp *http.Response, res chan ChatResponse) {
+func (t *Client) stream(ctx context.Context, httpResp *http.Response, res chan ChatResponse) {
 	defer func() {
 		httpResp.Body.Close()
 		close(res)
 	}()
+	send := func(response ChatResponse) bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case res <- response:
+			return true
+		}
+	}
 	reader := bufio.NewReader(httpResp.Body)
 	for {
 		raw, err := reader.ReadBytes('\n')
@@ -230,7 +238,7 @@ func (t *Client) stream(httpResp *http.Response, res chan ChatResponse) {
 			if err == io.EOF {
 				return
 			}
-			res <- ChatResponse{Error: ResponseError{Message: fmt.Sprintf("tencent error: read stream data failed: %+v", err), Code: 500}}
+			send(ChatResponse{Error: ResponseError{Message: fmt.Sprintf("tencent error: read stream data failed: %+v", err), Code: 500}})
 			return
 		}
 
@@ -241,11 +249,13 @@ func (t *Client) stream(httpResp *http.Response, res chan ChatResponse) {
 
 		var chatResponse ChatResponse
 		if err := json.Unmarshal([]byte(data[6:]), &chatResponse); err != nil {
-			res <- ChatResponse{Error: ResponseError{Message: fmt.Sprintf("json unmarshal err: %+v", err), Code: 500}}
+			send(ChatResponse{Error: ResponseError{Message: fmt.Sprintf("json unmarshal err: %+v", err), Code: 500}})
 			return
 		}
 
-		res <- chatResponse
+		if !send(chatResponse) {
+			return
+		}
 		if chatResponse.Choices[0].FinishReason == "stop" {
 			return
 		}
